@@ -1,0 +1,10 @@
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+coverage/
+*.wav
+*.m4a
+*.log
+.DS_Store

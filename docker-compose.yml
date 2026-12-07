@@ -1,0 +1,55 @@
+services:
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    volumes:
+      - ollama_models:/root/.ollama
+    networks:
+      - hikid-internal
+
+  hikid-api:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - ollama
+    ports:
+      - "${HIKID_BIND_HOST:-0.0.0.0}:${HIKID_PORT:-8080}:8080"
+    environment:
+      HIKID_HOST: "0.0.0.0"
+      HIKID_PORT: "8080"
+      HIKID_API_TOKEN: "${HIKID_API_TOKEN:?Defina HIKID_API_TOKEN no arquivo .env}"
+      HIKID_CORS_ORIGINS: "${HIKID_CORS_ORIGINS:-http://localhost,capacitor://localhost,http://localhost:5173}"
+      M52_BASE_URL: "${M52_BASE_URL:?Defina M52_BASE_URL no arquivo .env}"
+      M52_API_KEY: "${M52_API_KEY:?Defina M52_API_KEY no arquivo .env}"
+      M52_STT_MODEL: "${M52_STT_MODEL:-tiny-q5_1}"
+      M52_TTS_MODEL: "${M52_TTS_MODEL:-pocket-tts}"
+      M52_TTS_VOICE: "${M52_TTS_VOICE:-alba}"
+      M52_POLL_INTERVAL_MS: "${M52_POLL_INTERVAL_MS:-250}"
+      OLLAMA_BASE_URL: "http://ollama:11434"
+      OLLAMA_MODEL: "${OLLAMA_MODEL:-qwen2.5:1.5b}"
+      OLLAMA_KEEP_ALIVE: "${OLLAMA_KEEP_ALIVE:-10m}"
+      MAX_AUDIO_BYTES: "${MAX_AUDIO_BYTES:-1048576}"
+      MAX_DURATION_MS: "${MAX_DURATION_MS:-10000}"
+      TURN_TIMEOUT_MS: "${TURN_TIMEOUT_MS:-45000}"
+      SESSION_TTL_MS: "${SESSION_TTL_MS:-1800000}"
+      SESSION_MAX_TURNS: "${SESSION_MAX_TURNS:-6}"
+      SESSION_MAX_COUNT: "${SESSION_MAX_COUNT:-20}"
+      RATE_LIMIT_PER_MIN: "${RATE_LIMIT_PER_MIN:-15}"
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - hikid-internal
+
+networks:
+  hikid-internal:
+    driver: bridge
+
+volumes:
+  ollama_models:
