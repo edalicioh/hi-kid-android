@@ -45,9 +45,18 @@ function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-function parseResultField(raw: unknown): Record<string, unknown> {
+function parseResultField(
+  raw: unknown,
+  failureCode: 'STT_UNAVAILABLE' | 'TTS_UNAVAILABLE',
+  failureMessage: string
+): Record<string, unknown> {
   if (typeof raw === 'string') {
-    const parsed = JSON.parse(raw) as unknown;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new ApiError(502, failureCode, failureMessage);
+    }
     if (typeof parsed === 'object' && parsed !== null) {
       return parsed as Record<string, unknown>;
     }
@@ -57,6 +66,28 @@ function parseResultField(raw: unknown): Record<string, unknown> {
     return raw as Record<string, unknown>;
   }
   return {};
+}
+
+async function parseJsonResponse<T extends object>(
+  res: Response,
+  signal: AbortSignal,
+  failureCode: 'STT_UNAVAILABLE' | 'TTS_UNAVAILABLE',
+  failureMessage: string,
+  timeoutMessage: string
+): Promise<T> {
+  let parsed: unknown;
+  try {
+    parsed = await res.json();
+  } catch (err) {
+    if (signal.aborted || isAbortLikeError(err)) {
+      throw new ApiError(504, 'UPSTREAM_TIMEOUT', timeoutMessage);
+    }
+    throw new ApiError(502, failureCode, failureMessage);
+  }
+  if (typeof parsed !== 'object' || parsed === null) {
+    throw new ApiError(502, failureCode, failureMessage);
+  }
+  return parsed as T;
 }
 
 /** Cliente HTTP para STT e TTS assincronos do M52 AI Home Server. */
@@ -98,11 +129,22 @@ export class M52Client implements SttProvider, TtsProvider {
         throw new ApiError(502, failureCode, failureMessage);
       }
 
-      const job = (await res.json()) as M52JobResponse;
+      const job = await parseJsonResponse<M52JobResponse>(
+        res,
+        signal,
+        failureCode,
+        failureMessage,
+        'Tempo limite excedido ao aguardar o servidor de audio.'
+      );
       if (job.status === 'completed' || job.status === 'done' || job.status === 'succeeded') {
-        return parseResultField(job.result);
+        return parseResultField(job.result, failureCode, failureMessage);
       }
-      if (job.status === 'failed' || job.status === 'error') {
+      if (
+        job.status === 'failed' ||
+        job.status === 'error' ||
+        job.status === 'cancelled' ||
+        job.status === 'canceled'
+      ) {
         throw new ApiError(502, failureCode, failureMessage);
       }
     }
@@ -139,7 +181,13 @@ export class M52Client implements SttProvider, TtsProvider {
       throw new ApiError(502, 'STT_UNAVAILABLE', 'Servico de transcricao indisponivel no momento.');
     }
 
-    const created = (await res.json()) as M52JobResponse;
+    const created = await parseJsonResponse<M52JobResponse>(
+      res,
+      input.signal,
+      'STT_UNAVAILABLE',
+      'Resposta invalida do servico de transcricao.',
+      'Tempo limite excedido no reconhecimento de fala.'
+    );
     const jobId = created.id ?? created.job_id;
     if (!jobId) {
       throw new ApiError(502, 'STT_UNAVAILABLE', 'Resposta invalida do servico de transcricao.');
@@ -185,7 +233,13 @@ export class M52Client implements SttProvider, TtsProvider {
       throw new ApiError(502, 'TTS_UNAVAILABLE', 'Servico de sintese de voz indisponivel no momento.');
     }
 
-    const created = (await res.json()) as M52JobResponse;
+    const created = await parseJsonResponse<M52JobResponse>(
+      res,
+      input.signal,
+      'TTS_UNAVAILABLE',
+      'Resposta invalida do servico de sintese de voz.',
+      'Tempo limite excedido ao gerar a resposta em audio.'
+    );
     const jobId = created.id ?? created.job_id;
     if (!jobId) {
       throw new ApiError(502, 'TTS_UNAVAILABLE', 'Resposta invalida do servico de sintese de voz.');
@@ -226,7 +280,15 @@ export class M52Client implements SttProvider, TtsProvider {
       throw new ApiError(502, 'TTS_UNAVAILABLE', 'Nao foi possivel baixar o audio de resposta.');
     }
 
-    const arrayBuf = await dlRes.arrayBuffer();
+    let arrayBuf: ArrayBuffer;
+    try {
+      arrayBuf = await dlRes.arrayBuffer();
+    } catch (err) {
+      if (input.signal.aborted || isAbortLikeError(err)) {
+        throw new ApiError(504, 'UPSTREAM_TIMEOUT', 'Tempo limite excedido ao baixar o audio de resposta.');
+      }
+      throw new ApiError(502, 'TTS_UNAVAILABLE', 'Nao foi possivel baixar o audio de resposta.');
+    }
     const audioBuffer = Buffer.from(arrayBuf);
     if (audioBuffer.length === 0) {
       throw new ApiError(502, 'TTS_UNAVAILABLE', 'Audio de resposta retornado vazio.');

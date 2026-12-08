@@ -20,7 +20,7 @@ services:
       HIKID_HOST: "0.0.0.0"
       HIKID_PORT: "8080"
       HIKID_API_TOKEN: "${HIKID_API_TOKEN:?Defina HIKID_API_TOKEN no arquivo .env}"
-      HIKID_CORS_ORIGINS: "${HIKID_CORS_ORIGINS:-http://localhost,capacitor://localhost,http://localhost:5173}"
+      HIKID_CORS_ORIGINS: "${HIKID_CORS_ORIGINS:-http://localhost,capacitor://localhost,https://localhost,http://localhost:5173,http://127.0.0.1:5173}"
       M52_BASE_URL: "${M52_BASE_URL:?Defina M52_BASE_URL no arquivo .env}"
       M52_API_KEY: "${M52_API_KEY:?Defina M52_API_KEY no arquivo .env}"
       M52_STT_MODEL: "${M52_STT_MODEL:-tiny-q5_1}"

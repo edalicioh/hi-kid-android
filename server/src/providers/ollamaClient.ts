@@ -17,6 +17,13 @@ interface OllamaChatResponse {
   };
 }
 
+function isAbortLikeError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error.name === 'AbortError' || error.name === 'TimeoutError')
+  );
+}
+
 /** Cliente HTTP direto para geracao de respostas curtas no Ollama. */
 export class OllamaClient implements LlmProvider {
   private readonly cfg: OllamaClientConfig;
@@ -52,10 +59,7 @@ export class OllamaClient implements LlmProvider {
         signal: input.signal
       });
     } catch (err) {
-      if (
-        input.signal.aborted ||
-        (err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError'))
-      ) {
+      if (input.signal.aborted || isAbortLikeError(err)) {
         throw new ApiError(504, 'UPSTREAM_TIMEOUT', 'Tempo limite excedido ao gerar a resposta.');
       }
       throw new ApiError(
@@ -73,7 +77,30 @@ export class OllamaClient implements LlmProvider {
       );
     }
 
-    const data = (await res.json()) as OllamaChatResponse;
+    let data: OllamaChatResponse;
+    try {
+      const parsed = (await res.json()) as unknown;
+      if (typeof parsed !== 'object' || parsed === null) {
+        throw new ApiError(
+          502,
+          'LLM_UNAVAILABLE',
+          'O modelo de conversa local retornou uma resposta invalida.'
+        );
+      }
+      data = parsed as OllamaChatResponse;
+    } catch (err) {
+      if (err instanceof ApiError) {
+        throw err;
+      }
+      if (input.signal.aborted || isAbortLikeError(err)) {
+        throw new ApiError(504, 'UPSTREAM_TIMEOUT', 'Tempo limite excedido ao gerar a resposta.');
+      }
+      throw new ApiError(
+        502,
+        'LLM_UNAVAILABLE',
+        'O modelo de conversa local retornou uma resposta invalida.'
+      );
+    }
     const replyText = typeof data.message?.content === 'string' ? data.message.content.trim() : '';
     if (!replyText) {
       throw new ApiError(

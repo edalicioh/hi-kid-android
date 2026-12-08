@@ -1,9 +1,17 @@
+import { execFile } from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { PassThrough } from 'node:stream';
+import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
-import type { AppConfig } from '../src/config.js';
+import { loadConfig, type AppConfig } from '../src/config.js';
 import { ApiError } from '../src/errors.js';
 import type { Providers } from '../src/providers/types.js';
+import { validateAudioBuffer } from '../src/utils/audioValidation.js';
+
+const execFileAsync = promisify(execFile);
 
 function createTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   return {
@@ -44,6 +52,28 @@ function makeFakeM4aBuffer(size = 256): Buffer {
   buf.writeUInt32BE(24, 0);
   buf.write('ftyp', 4, 'ascii');
   buf.write('M4A ', 8, 'ascii');
+  return buf;
+}
+
+function makeFakeWebmBuffer(size = 256): Buffer {
+  const buf = Buffer.alloc(size, 0x33);
+  buf[0] = 0x1a;
+  buf[1] = 0x45;
+  buf[2] = 0xdf;
+  buf[3] = 0xa3;
+  return buf;
+}
+
+function makeFakeOggBuffer(size = 256): Buffer {
+  const buf = Buffer.alloc(size, 0x44);
+  buf.write('OggS', 0, 'ascii');
+  return buf;
+}
+
+function makeFakeAacAdtsBuffer(size = 256): Buffer {
+  const buf = Buffer.alloc(size, 0x55);
+  buf[0] = 0xff;
+  buf[1] = 0xf1;
   return buf;
 }
 
@@ -551,5 +581,253 @@ describe('HiKid API V1', () => {
     expect(logsText).not.toContain(config.m52ApiKey);
     expect(logsText).not.toContain(secretTranscript);
     expect(logsText).not.toContain(secretReply);
+  });
+
+  it('CORS preflight OPTIONS responde 204 nas rotas v1 para origens permitidas sem Authorization e nao gera 500 para origem nao autorizada', async () => {
+    const defaultCfg = loadConfig({
+      HIKID_API_TOKEN: 'test-token-with-sufficient-length-1234',
+      M52_BASE_URL: 'http://127.0.0.1:18000',
+      M52_API_KEY: 'secret-m52-key-never-log'
+    });
+    const app = buildApp({ config: defaultCfg, providers: createMockProviders(), disableLogging: true });
+    appsToClose.push(app);
+
+    const expectedOrigins = [
+      'http://localhost',
+      'capacitor://localhost',
+      'https://localhost',
+      'http://localhost:5173',
+      'http://127.0.0.1:5173'
+    ];
+    expect(defaultCfg.corsOrigins).toEqual(expectedOrigins);
+
+    const v1Routes = [
+      { url: '/api/v1/auth/check', method: 'GET' },
+      { url: '/api/v1/turns', method: 'POST' },
+      { url: '/api/v1/sessions/550e8400-e29b-41d4-a716-446655440000', method: 'DELETE' }
+    ];
+
+    for (const origin of expectedOrigins) {
+      for (const route of v1Routes) {
+        const res = await app.inject({
+          method: 'OPTIONS',
+          url: route.url,
+          headers: {
+            origin,
+            'access-control-request-method': route.method,
+            'access-control-request-headers': 'authorization, content-type'
+          }
+        });
+        expect(res.statusCode).toBe(204);
+        expect(res.headers['access-control-allow-origin']).toBe(origin);
+        expect(String(res.headers['access-control-allow-headers'])).toContain('Authorization');
+      }
+    }
+
+    // Preflight sem Access-Control-Request-Method (strictPreflight: false)
+    const relaxedPreflight = await app.inject({
+      method: 'OPTIONS',
+      url: '/api/v1/turns',
+      headers: {
+        origin: 'https://localhost',
+        'access-control-request-headers': 'authorization, content-type'
+      }
+    });
+    expect(relaxedPreflight.statusCode).toBe(204);
+    expect(relaxedPreflight.headers['access-control-allow-origin']).toBe('https://localhost');
+
+    // Origem nao autorizada nao gera 500 e nao emite Access-Control-Allow-Origin
+    const untrustedOptions = await app.inject({
+      method: 'OPTIONS',
+      url: '/api/v1/auth/check',
+      headers: {
+        origin: 'http://untrusted.example.com',
+        'access-control-request-method': 'GET'
+      }
+    });
+    expect(untrustedOptions.statusCode).not.toBe(500);
+    expect(untrustedOptions.headers['access-control-allow-origin']).toBeUndefined();
+
+    const untrustedGet = await app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/check',
+      headers: {
+        origin: 'http://untrusted.example.com',
+        authorization: `Bearer ${defaultCfg.apiToken}`
+      }
+    });
+    expect(untrustedGet.statusCode).toBe(200);
+    expect(untrustedGet.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
+  it('DELETE /api/v1/sessions/:sessionId retorna 400 INVALID_SESSION_ID para ID invalido', async () => {
+    const config = createTestConfig();
+    const app = buildApp({ config, providers: createMockProviders(), disableLogging: true });
+    appsToClose.push(app);
+
+    const res = await app.inject({
+      method: 'DELETE',
+      url: '/api/v1/sessions/id-invalido',
+      headers: { authorization: `Bearer ${config.apiToken}` }
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.code).toBe('INVALID_SESSION_ID');
+  });
+
+  it('valida magic bytes binarios para .webm, .ogg e .aac (ADTS) alem de .wav e .m4a', async () => {
+    expect(() =>
+      validateAudioBuffer({
+        buffer: makeFakeWebmBuffer(200),
+        filename: 'voice.webm',
+        mimetype: 'audio/webm',
+        maxAudioBytes: 2048
+      })
+    ).not.toThrow();
+
+    expect(() =>
+      validateAudioBuffer({
+        buffer: makeFakeOggBuffer(200),
+        filename: 'voice.ogg',
+        mimetype: 'audio/ogg',
+        maxAudioBytes: 2048
+      })
+    ).not.toThrow();
+
+    expect(() =>
+      validateAudioBuffer({
+        buffer: makeFakeAacAdtsBuffer(200),
+        filename: 'voice.aac',
+        mimetype: 'audio/aac',
+        maxAudioBytes: 2048
+      })
+    ).not.toThrow();
+
+    const config = createTestConfig();
+    const app = buildApp({ config, providers: createMockProviders(), disableLogging: true });
+    appsToClose.push(app);
+
+    for (const sample of [
+      { filename: 'a.webm', contentType: 'audio/webm', data: makeFakeWebmBuffer(200) },
+      { filename: 'a.ogg', contentType: 'audio/ogg', data: makeFakeOggBuffer(200) },
+      { filename: 'a.aac', contentType: 'audio/aac', data: makeFakeAacAdtsBuffer(200) }
+    ]) {
+      const mp = makeMultipartBody({
+        file: { fieldname: 'audio', ...sample }
+      });
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/turns',
+        headers: { authorization: `Bearer ${config.apiToken}`, 'content-type': mp.contentType },
+        payload: mp.payload
+      });
+      expect(res.statusCode).toBe(200);
+    }
+  });
+
+  it('loadConfig valida segredos curtos, URLs invalidas/nao-HTTP e inteiros nao positivos', () => {
+    const validBaseEnv: NodeJS.ProcessEnv = {
+      HIKID_API_TOKEN: 'valid-api-token-123456',
+      M52_BASE_URL: 'http://127.0.0.1:8000',
+      M52_API_KEY: 'valid-m52-key'
+    };
+
+    expect(() =>
+      loadConfig({ ...validBaseEnv, HIKID_API_TOKEN: 'short-token' })
+    ).toThrow(/HIKID_API_TOKEN/);
+
+    expect(() =>
+      loadConfig({ ...validBaseEnv, M52_API_KEY: '1234567' })
+    ).toThrow(/M52_API_KEY/);
+
+    expect(() =>
+      loadConfig({ ...validBaseEnv, M52_BASE_URL: 'not-a-valid-url' })
+    ).toThrow(/M52_BASE_URL/);
+
+    expect(() =>
+      loadConfig({ ...validBaseEnv, M52_BASE_URL: 'ftp://m52.local:8000' })
+    ).toThrow(/http ou https/);
+
+    expect(() =>
+      loadConfig({ ...validBaseEnv, OLLAMA_BASE_URL: 'ws://ollama:11434' })
+    ).toThrow(/OLLAMA_BASE_URL/);
+
+    expect(() =>
+      loadConfig({ ...validBaseEnv, HIKID_PORT: '0' })
+    ).toThrow(/HIKID_PORT/);
+
+    expect(() =>
+      loadConfig({ ...validBaseEnv, MAX_AUDIO_BYTES: '-10' })
+    ).toThrow(/MAX_AUDIO_BYTES/);
+
+    expect(() =>
+      loadConfig({ ...validBaseEnv, RATE_LIMIT_PER_MIN: '1.5' })
+    ).toThrow(/RATE_LIMIT_PER_MIN/);
+  });
+
+  it('verify-f26.mjs valida servidor efemero sem vazar token, transcript ou replyText', async () => {
+    const secretToken = 'super-secret-verify-f26-token-98765';
+    const secretTranscript = 'PRIVATE_TRANSCRIPT_DO_NOT_LEAK_777';
+    const secretReply = 'PRIVATE_REPLY_TEXT_DO_NOT_LEAK_888';
+
+    const config = createTestConfig({
+      apiToken: secretToken,
+      maxAudioBytes: 2048,
+      rateLimitPerMin: 50
+    });
+    const app = buildApp({
+      config,
+      providers: createMockProviders({
+        stt: { transcribe: async () => ({ text: secretTranscript }) },
+        llm: { generateReply: async () => ({ replyText: secretReply }) }
+      }),
+      disableLogging: true
+    });
+    appsToClose.push(app);
+
+    const address = await app.listen({ port: 0, host: '127.0.0.1' });
+    const scriptPath = path.resolve(process.cwd(), 'scripts', 'verify-f26.mjs');
+
+    // Execucao sem --audio
+    const noAudioRun = await execFileAsync(process.execPath, [scriptPath], {
+      env: {
+        ...process.env,
+        HIKID_API_URL: address,
+        HIKID_API_TOKEN: secretToken
+      }
+    });
+    const noAudioOut = `${noAudioRun.stdout}\n${noAudioRun.stderr}`;
+    expect(noAudioOut).toContain('GET /health -> status=200');
+    expect(noAudioOut).toContain('Turno real de voz pulado');
+    expect(noAudioOut).not.toContain(secretToken);
+    expect(noAudioOut).not.toContain(secretTranscript);
+    expect(noAudioOut).not.toContain(secretReply);
+
+    // Execucao com --audio WAV sintetico
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hikid-f26-test-'));
+    const wavPath = path.join(tmpDir, 'sample.wav');
+    try {
+      await fs.writeFile(wavPath, makeFakeWavBuffer(240));
+      const withAudioRun = await execFileAsync(
+        process.execPath,
+        [scriptPath, '--audio', wavPath],
+        {
+          env: {
+            ...process.env,
+            HIKID_API_URL: address,
+            HIKID_API_TOKEN: secretToken
+          }
+        }
+      );
+      const withAudioOut = `${withAudioRun.stdout}\n${withAudioRun.stderr}`;
+      expect(withAudioOut).toContain('POST /api/v1/turns (audio real) -> status=200');
+      expect(withAudioOut).toContain('validWavHeader=true');
+      expect(withAudioOut).toContain('validAttribution=true');
+      expect(withAudioOut).toContain('timingsMs=');
+      expect(withAudioOut).not.toContain(secretToken);
+      expect(withAudioOut).not.toContain(secretTranscript);
+      expect(withAudioOut).not.toContain(secretReply);
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
   });
 });

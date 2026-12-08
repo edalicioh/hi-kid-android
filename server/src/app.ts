@@ -62,10 +62,11 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
         cb(null, true);
         return;
       }
-      cb(new Error('Origem nao permitida pela politica de CORS.'), false);
+      cb(null, false);
     },
     methods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Authorization', 'Content-Type']
+    allowedHeaders: ['Authorization', 'Content-Type'],
+    strictPreflight: false
   });
 
   app.register(multipart, {
@@ -134,6 +135,9 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
 
   app.register(async (v1) => {
     v1.addHook('onRequest', async (request) => {
+      if (request.method === 'OPTIONS') {
+        return;
+      }
       if (!verifyBearerToken(request.headers.authorization, config.apiToken)) {
         throw new ApiError(
           401,
