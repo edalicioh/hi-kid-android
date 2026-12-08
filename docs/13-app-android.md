@@ -27,7 +27,7 @@ app/
 ├── android/                                     # Projeto Android gerado pelo Capacitor
 │   ├── variables.gradle
 │   └── app/src/main/
-│       ├── AndroidManifest.xml                  # Permissões INTERNET e RECORD_AUDIO + networkSecurityConfig
+│       ├── AndroidManifest.xml                  # Permissões INTERNET, RECORD_AUDIO, MODIFY_AUDIO_SETTINGS + networkSecurityConfig
 │       └── res/xml/network_security_config.xml  # Cleartext HTTP restrito a testes V1 (D-13)
 └── src/
     ├── App.tsx                                  # Máquina de estados, UI mobile e orquestração da sessão
@@ -57,7 +57,7 @@ app/
   - `sendTurn(config, input, signal?)` -> `POST /api/v1/turns` (`multipart/form-data` com campo `audio`, `sessionId` e `durationMs`), timeout padrão de `45.000 ms` (`DEFAULT_SERVER_LIMITS.turnTimeoutMs`) e parse de erros padronizados `{ error: { code, message } }` em `ApiClientError`.
   - `deleteSession(config, sessionId, signal?)` -> `DELETE /api/v1/sessions/:sessionId` esperando `204`.
 - **`src/services/settingsStorage.ts`:** valida URL (`http://` ou `https://` sem barra final, sem query/credenciais embutidas) e token Bearer (`>= 16` caracteres, sem espaços), abstraindo `@capacitor/preferences` com fallback para `localStorage` atrás da interface `SettingsStorageDriver`.
-- **`src/services/audioRecorder.ts`:** consulta permissão via `navigator.permissions?.query` e solicita microfone via `navigator.mediaDevices.getUserMedia({ audio: true })`; seleciona formato compatível (`audio/mp4`, `audio/webm;codecs=opus`, `audio/webm` ou `audio/ogg;codecs=opus`), descarta toques `< 300 ms`, encerra automaticamente ao atingir o limite (`10.000 ms` padrão) e libera imediatamente `track.stop()` em cancelamentos (`pointercancel`, `blur`, `visibilitychange` oculto, `pagehide` e desmontagem) sem enviar áudio acidentalmente.
+- **`src/services/audioRecorder.ts`:** consulta permissão via `navigator.permissions?.query` na web (retornando `'prompt'` inicialmente em plataforma Capacitor nativa para evitar falso `'denied'` do WebView Android antes de `getUserMedia`) e solicita microfone via `navigator.mediaDevices.getUserMedia({ audio: true })`; seleciona formato compatível (`audio/mp4`, `audio/webm;codecs=opus`, `audio/webm` ou `audio/ogg;codecs=opus`), descarta toques `< 300 ms`, encerra automaticamente ao atingir o limite (`10.000 ms` padrão) e libera imediatamente `track.stop()` em cancelamentos (`pointercancel`, `blur`, `visibilitychange` oculto, `pagehide` e desmontagem) sem enviar áudio acidentalmente.
 - **`src/services/audioPlayer.ts`:** decodifica `audio.data` (Base64 -> `Uint8Array` -> `Blob` `audio/wav` -> `URL.createObjectURL`), reproduz via `HTMLAudioElement`, garante `URL.revokeObjectURL` em sucesso, erro ou parada (`stop()`), e guarda apenas a última resposta em memória para **"Ouvir novamente"** sem nova chamada à API.
 - **`src/App.tsx`:** mantém a máquina de estados explícita (`unconfigured`, `idle`, `recording`, `processing`, `speaking`, `error`), histórico cronológico apenas em RAM da sessão, modal de Configurações (`RF-01`), botão **"Segurar para falar"** com alvo de toque amplo (`132px` × `132px`, `touch-action: none`, `user-select: none`, `aria-pressed`) e suporte básico a teclado, além do botão **"Nova conversa"** (`DELETE /api/v1/sessions/:sessionId`).
 
@@ -88,7 +88,7 @@ Valores efetivamente gerados por `npx cap add android`:
 - `compileSdkVersion = 35`
 - `targetSdkVersion = 35`
 
-Observação sobre microfone no WebView Capacitor 7: em `app/node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/BridgeWebChromeClient.java`, o método `onPermissionRequest` trata `android.webkit.resource.AUDIO_CAPTURE` solicitando `Manifest.permission.RECORD_AUDIO` em tempo de execução quando `AndroidManifest.xml` declara a permissão. Essa integração ainda precisa ser verificada em aparelho físico na `F3.6`.
+Observação sobre microfone no WebView Capacitor 7: em `app/node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/BridgeWebChromeClient.java` (linhas 107–120), o método `onPermissionRequest` trata `android.webkit.resource.AUDIO_CAPTURE` solicitando **tanto `Manifest.permission.MODIFY_AUDIO_SETTINGS` quanto `Manifest.permission.RECORD_AUDIO`** via `RequestMultiplePermissions`. Por isso ambas precisam estar declaradas em `AndroidManifest.xml`; validado em aparelho real Samsung `SM-M526B` (Android 13, `granted=true` no sistema) com UI exibindo `Microfone sob permissão`, restando executar um turno de fala no aparelho (`F3.6`).
 
 ---
 
@@ -114,9 +114,9 @@ Observação sobre microfone no WebView Capacitor 7: em `app/node_modules/@capac
 Comandos executados após a última alteração em `app/`:
 
 - `npm run typecheck` (`tsc --noEmit`): aprovado sem erros.
-- `npm test` (`vitest run`): **5 arquivos / 23 testes aprovados** (`audioPlayer.test.ts`, `audioRecorder.test.ts`, `settingsStorage.test.ts`, `apiClient.test.ts`, `App.test.tsx`), incluindo verificação de limpeza de `track.stop()`, revogação de `URL.createObjectURL`, recuperação de erros, chamada `DELETE /api/v1/sessions/:sessionId` e ausência de vazamento de token/transcrição em `console.*`.
+- `npm test` (`vitest run`): **5 arquivos / 24 testes aprovados** (`audioPlayer.test.ts` `3`, `settingsStorage.test.ts` `3`, `apiClient.test.ts` `9`, `audioRecorder.test.ts` `6` incluindo plataforma nativa Capacitor, `App.test.tsx` `3`), incluindo verificação de limpeza de `track.stop()`, revogação de `URL.createObjectURL`, recuperação de erros, chamada `DELETE /api/v1/sessions/:sessionId` e ausência de vazamento de token/transcrição em `console.*`.
 - `npm run build` (`tsc --noEmit && vite build`): aprovado (36 módulos transformados, saída em `app/dist/`).
-- `npx cap sync android`: executado com sucesso em `0.069s` via Node/npm, copiando `app/dist/` para o projeto Android e registrando `@capacitor/preferences@7.0.4`.
+- `npx cap sync android`: executado com sucesso em `0.104s` via Node/npm, copiando `app/dist/` para o projeto Android e registrando `@capacitor/preferences@7.0.4`.
 
 ---
 
@@ -133,13 +133,15 @@ Comandos executados após a última alteração em `app/`:
 
 ### Evidência do build (`app-debug.apk`)
 
-- **Comando executado em `app/android/`:** `.\gradlew.bat assembleDebug --no-daemon` (`BUILD SUCCESSFUL`, `112 actionable tasks`)
-- **Artefato gerado:** `app/android/app/build/outputs/apk/debug/app-debug.apk` (`4.127.649` bytes / `3,94 MB`)
-- **SHA-256:** `de04559af3823fd0b2dab46df1b51148aab7f56f83b4609455a471f98e223252`
+- **Comando executado em `app/android/`:** `.\gradlew.bat assembleDebug --no-daemon` (`BUILD SUCCESSFUL`, `112` tarefas: `28` executadas, `84` up-to-date)
+- **Artefato gerado:** `app/android/app/build/outputs/apk/debug/app-debug.apk` (`4.195.869` bytes / `4,00 MB`)
+- **SHA-256:** `b3dc80866f1ff166d9838fee4052427b501ddb9d4496dc06a93b7ab57a6b6976`
 - **Validação `aapt2 dump badging`:**
   - `package: name='com.hikid.android' versionCode='1' versionName='1.0'`
   - `minSdkVersion:'23'` (`Android 6.0`) / `targetSdkVersion:'35'` / `compileSdkVersion='35'`
-  - Permissões declaradas: `android.permission.INTERNET` e `android.permission.RECORD_AUDIO`
+  - Permissões declaradas: `android.permission.INTERNET`, `android.permission.RECORD_AUDIO` e `android.permission.MODIFY_AUDIO_SETTINGS`
+- **Verificação em aparelho físico (`SM-M526B`, Android 13 / SDK 33, `arm64-v8a`):**
+  - `adb install -r` -> `Success`; `MainActivity` aberta e UI WebView validada em estado `Pronto` (`Servidor configurado`, `Microfone sob permissão`, botão `Segurar para falar`, aviso `D-13` e atribuição `CC-BY-4.0`, sem vazar token na tela).
 
 ### Próximos passos para fechar `F3.6` em aparelho real
 

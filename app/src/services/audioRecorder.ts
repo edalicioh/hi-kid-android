@@ -1,3 +1,5 @@
+import { Capacitor } from '@capacitor/core';
+
 export type MicrophonePermissionState = 'granted' | 'prompt' | 'denied' | 'unsupported';
 
 export interface SupportedAudioFormat {
@@ -50,6 +52,7 @@ export interface AudioRecorderEnvironment {
   mediaDevices?: Pick<MediaDevices, 'getUserMedia'>;
   permissions?: Pick<Permissions, 'query'>;
   MediaRecorderClass?: typeof MediaRecorder;
+  isNativePlatform?: boolean;
   now?: () => number;
 }
 
@@ -81,6 +84,7 @@ function resolveEnv(env?: AudioRecorderEnvironment) {
       (typeof globalThis.MediaRecorder !== 'undefined'
         ? globalThis.MediaRecorder
         : undefined),
+    isNativePlatform: env?.isNativePlatform ?? Capacitor.isNativePlatform(),
     now: env?.now ?? (() => Date.now()),
   };
 }
@@ -101,9 +105,15 @@ export function stopStreamTracks(stream: MediaStream | null | undefined): void {
 export async function queryMicrophonePermission(
   env?: AudioRecorderEnvironment,
 ): Promise<MicrophonePermissionState> {
-  const { mediaDevices, permissions, MediaRecorderClass } = resolveEnv(env);
+  const { mediaDevices, permissions, MediaRecorderClass, isNativePlatform } = resolveEnv(env);
   if (!mediaDevices?.getUserMedia || !MediaRecorderClass) {
     return 'unsupported';
+  }
+
+  // No WebView Android (Capacitor), permissions.query({ name: 'microphone' }) costuma
+  // retornar 'denied' antes da primeira chamada a getUserMedia mesmo com RECORD_AUDIO ativo.
+  if (isNativePlatform) {
+    return 'prompt';
   }
 
   if (!permissions?.query) {

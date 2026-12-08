@@ -86,6 +86,21 @@ describe('audioRecorder', () => {
     );
   });
 
+  it('retorna prompt em plataforma Capacitor nativa mesmo quando permissions.query reporta denied no WebView', async () => {
+    const { MediaRecorderClass } = createFakeMediaRecorderClass();
+    const query = vi.fn().mockResolvedValue({ state: 'denied' } as PermissionStatus);
+
+    const permState = await queryMicrophonePermission({
+      mediaDevices: { getUserMedia: vi.fn() },
+      permissions: { query },
+      MediaRecorderClass,
+      isNativePlatform: true,
+    });
+
+    expect(permState).toBe('prompt');
+    expect(query).not.toHaveBeenCalled();
+  });
+
   it('descarta toque curto (< 300 ms), libera microfone e não retorna áudio', async () => {
     let currentTime = 1000;
     const { stream, stop: stopTrack } = createFakeStream();
