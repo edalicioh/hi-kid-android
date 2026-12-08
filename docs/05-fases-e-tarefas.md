@@ -41,7 +41,7 @@ Status: `[ ]` não iniciada, `[~]` em andamento, `[x]` concluída, `[!]` bloquea
 - [x] F2.3 Integrar ASR, LLM e TTS escolhidos e testes com provedores simulados. Evidência: `M52Client`, `OllamaClient`, `ConversationService` e 12 testes Vitest aprovados em `server/test/` (2026-12-07).
 - [x] F2.4 Implementar autenticação, validação, limites, timeouts e limpeza de temporários inclusive em falhas. Evidência: Bearer SHA-256/`timingSafeEqual`, magic bytes, limite `1 MB`/`10 s`, timeout `45 s`, rate limit, trava `409`, `.fill(0)` e auditoria de logs sem vazamento (testados em Vitest e container `read-only`).
 - [x] F2.5 Preparar Compose com serviços internos isolados e configuração de segredos fora do repositório. Evidência: `docker-compose.yml`, `server/Dockerfile` (`262 MB`), `.env.example`, `.gitignore`, `12-operacao-servidor.md`, `docker compose config -q` e `docker compose build` aprovados (2026-12-07).
-- [~] F2.6 Testar um turno real e cenários de erro a partir de outro dispositivo autorizado; documentar execução. Roteiro pronto em `12-operacao-servidor.md`; aguardando o usuário criar `.env` com a chave do M52 rotacionada, subir `docker compose up -d` e executar o teste em rede local.
+- [~] F2.6 Testar um turno real e cenários de erro a partir de outro dispositivo autorizado; documentar execução. Endurecimento de CORS/provedores e script sanitizado `server/scripts/verify-f26.mjs` (`npm run verify:f26`, `20/20` testes Vitest) integrados na `main`, além do roteiro em `12-operacao-servidor.md`; aguardando o usuário criar `.env` com a chave do M52 rotacionada, subir `docker compose up -d --build` e executar a validação em outro dispositivo da rede local.
 
 **Aceite:** turno de teste funciona pela API, falhas previstas são verificadas, configuração é reproduzível e limitações de segurança são explícitas.
 
@@ -51,12 +51,12 @@ Status: `[ ]` não iniciada, `[~]` em andamento, `[x]` concluída, `[!]` bloquea
 
 **Início:** contrato da API e ambiente Android disponíveis. **Fim:** APK de teste funcional no aparelho de referência.
 
-- [ ] F3.1 Preparar projeto React/Capacitor mínimo, preservando a independência do original.
-- [ ] F3.2 Definir e implementar uma camada de acesso à API e configuração do servidor.
-- [ ] F3.3 Implementar permissão do microfone e gravação ao pressionar, com testes de negação, cancelamento, interrupção e liberação do microfone.
-- [ ] F3.4 Integrar envio, estados, transcrição, resposta e reprodução do áudio.
-- [ ] F3.5 Adaptar interface e tratamento de falhas para tela e toque; analisar atribuições de recursos copiados.
-- [ ] F3.6 Gerar APK e executar um turno em aparelho real.
+- [x] F3.1 Preparar projeto React/Capacitor mínimo, preservando a independência do original. Evidência: `app/` original (React `18.3.1`, Vite `6.4.6`, TypeScript `5.9.3`, Capacitor `7.6.11`), plataforma `app/android/` com `minSdkVersion = 23` observado em `app/android/variables.gradle`, `AndroidManifest.xml` (`INTERNET`, `RECORD_AUDIO`) e `network_security_config.xml` (`D-13`), validados na `main` com `npm run build` e `npx cap sync android` (`13-app-android.md`).
+- [x] F3.2 Definir e implementar uma camada de acesso à API e configuração do servidor. Evidência: `app/src/services/apiClient.ts` (`checkHealth`, `checkAuth`, `sendTurn`, `deleteSession`, timeout `45 s`), `app/src/services/settingsStorage.ts` (`@capacitor/preferences` / `localStorage`) e modal de configurações (`RF-01`), validados por `apiClient.test.ts` (`9/9`) e `settingsStorage.test.ts` (`3/3`).
+- [x] F3.3 Implementar permissão do microfone e gravação ao pressionar, com testes de negação, cancelamento, interrupção e liberação do microfone. Evidência: `app/src/services/audioRecorder.ts` (`getUserMedia` + `MediaRecorder`, guarda `< 300 ms`, teto `10 s`, liberação `track.stop()` em `pointercancel`/`blur`/`visibilitychange`/`pagehide`/desmontagem sem envio), validada por `audioRecorder.test.ts` (`5/5`).
+- [x] F3.4 Integrar envio, estados, transcrição, resposta e reprodução do áudio. Evidência: máquina de estados explícita (`unconfigured`, `idle`, `recording`, `processing`, `speaking`, `error`), `app/src/services/audioPlayer.ts` (decodificação WAV Base64 e `URL.revokeObjectURL`) e botão "Nova conversa" (`DELETE /api/v1/sessions/:sessionId`) em `app/src/App.tsx`, validados por `audioPlayer.test.ts` (`3/3`) e `App.test.tsx` (`3/3`).
+- [x] F3.5 Adaptar interface e tratamento de falhas para tela e toque; analisar atribuições de recursos copiados. Evidência: layout mobile-first em `pt-BR` com alvo de toque amplo (`132px` × `132px`, `touch-action: none`, `aria-live="polite"`), zero cópia de código/assets do original, aviso `D-13` e atribuição `Voz: Kyutai pocket-tts (CC-BY-4.0)` documentados em `13-app-android.md` e testados em `App.test.tsx`.
+- [ ] F3.6 Gerar APK e executar um turno em aparelho real. Pendente de autorização para instalar JDK 17+ e Android SDK (`JAVA_HOME` e `ANDROID_HOME` ausentes na máquina) e de validação física em aparelho conectado à API da `F2.6`.
 
 **Aceite:** APK instalado realiza um turno de voz e apresenta erros compreensíveis quando servidor ou permissão falham.
 
