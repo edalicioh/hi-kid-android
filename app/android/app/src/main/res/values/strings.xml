@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">HiKid</string>
+    <string name="title_activity_main">HiKid</string>
+    <string name="package_name">com.hikid.android</string>
+    <string name="custom_url_scheme">com.hikid.android</string>
+</resources>

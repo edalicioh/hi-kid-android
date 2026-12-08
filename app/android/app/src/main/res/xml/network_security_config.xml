@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!--
+      D-13 / RNF-03: cleartextTrafficPermitted="true" em base-config é temporário e
+      restrito ao desenvolvimento e testes técnicos da V1 em rede local (HTTP),
+      mantendo as âncoras de confiança padrão do sistema (system) para conexões
+      HTTPS sem enfraquecer TLS. Antes de uso infantil real ou distribuição,
+      alterar para cleartextTrafficPermitted="false" e exigir HTTPS.
+    -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
