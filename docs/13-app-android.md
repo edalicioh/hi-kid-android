@@ -1,6 +1,6 @@
 # Aplicativo Android mínimo (`F3.1`–`F3.5`)
 
-**Status:** tarefas `F3.1` a `F3.5` implementadas e testadas em ambiente local (Vitest + Vite + Capacitor CLI); **`F3.6` pendente** (instalação autorizada de JDK e Android SDK, geração do APK e validação em aparelho físico).  
+**Status:** tarefas `F3.1` a `F3.5` concluídas (`[x]`); **`F3.6` em andamento (`[~]`)** — ambiente JDK 21 + Android SDK instalado, APK de debug compilado e validado via `aapt2`, restando instalação e execução de um turno real em aparelho Android físico conectado à API (`F2.6`).  
 **Decisões vinculadas:** `D-06`, `D-09`, `D-12`, `D-13`, `D-15`.  
 **Contrato de referência:** [`docs/11-contrato-api.md`](./11-contrato-api.md).
 
@@ -120,11 +120,32 @@ Comandos executados após a última alteração em `app/`:
 
 ---
 
-## 6. Pré-requisitos pendentes para `F3.6` (fora do escopo atual)
+## 6. Compilação do APK de debug e pendência física (`F3.6`)
 
-Na máquina atual foi observado `adb.exe` em `C:\DEV\platform-tools\adb.exe`, porém `java` não está no `PATH` e as variáveis `JAVA_HOME`, `ANDROID_HOME` e `ANDROID_SDK_ROOT` não estão definidas. Para concluir `F3.6`:
+> **Requisito de JDK (`JavaVersion.VERSION_21`):** `app/android/app/capacitor.build.gradle` e `@capacitor/android/capacitor/build.gradle` definem `JavaVersion.VERSION_21`; portanto o build nativo exige **JDK 21 LTS** (e não JDK 17).
 
-1. Autorizar e instalar **JDK 17+** (compatível com Gradle/Capacitor 7) e **Android SDK** (SDK Platform `35` e Build-Tools correspondentes).
-2. Definir `JAVA_HOME` e `ANDROID_HOME` / `ANDROID_SDK_ROOT`.
-3. Gerar o APK de debug em `app/android/` (ex.: `./gradlew assembleDebug` ou via Android Studio) e instalar via `adb install` em aparelho Android físico (`minSdk >= 23`).
-4. Conectar o aparelho à mesma rede local da API `hikid-api` (`F2.6`), configurar endereço e token na tela de Configurações, testar conexão e concluir ao menos um turno completo de voz verificando microfone, captura, resposta e reprodução real.
+### Ambiente instalado e verificado na máquina (`D:\dev\tools`)
+
+- **JDK:** Eclipse Temurin `21.0.13.1+2` LTS (`D:\dev\tools\jdk-21`)
+- **Android CLI (`cmdline-tools`):** `commandlinetools-win-17093898` (`D:\dev\tools\android-sdk\cmdline-tools\latest\bin\android.exe`)
+- **Pacotes Android SDK:** `platform-tools 37.0.3`, `platforms/android-35`, `build-tools/35.0.0` (além de `build-tools/34.0.0` baixado automaticamente pelo Gradle `8.11.1` / AGP `8.7.2`, cache em `D:\dev\tools\.gradle`)
+- **Variáveis de ambiente (`User`):** `JAVA_HOME`, `ANDROID_HOME`, `ANDROID_SDK_ROOT` e `GRADLE_USER_HOME`
+
+### Evidência do build (`app-debug.apk`)
+
+- **Comando executado em `app/android/`:** `.\gradlew.bat assembleDebug --no-daemon` (`BUILD SUCCESSFUL`, `112 actionable tasks`)
+- **Artefato gerado:** `app/android/app/build/outputs/apk/debug/app-debug.apk` (`4.127.649` bytes / `3,94 MB`)
+- **SHA-256:** `de04559af3823fd0b2dab46df1b51148aab7f56f83b4609455a471f98e223252`
+- **Validação `aapt2 dump badging`:**
+  - `package: name='com.hikid.android' versionCode='1' versionName='1.0'`
+  - `minSdkVersion:'23'` (`Android 6.0`) / `targetSdkVersion:'35'` / `compileSdkVersion='35'`
+  - Permissões declaradas: `android.permission.INTERNET` e `android.permission.RECORD_AUDIO`
+
+### Próximos passos para fechar `F3.6` em aparelho real
+
+1. Conectar o aparelho Android por USB com Depuração USB habilitada (ou transferir `app-debug.apk` para o aparelho).
+2. Instalar via ADB a partir da raiz do repositório:
+   ```powershell
+   adb install -r app/android/app/build/outputs/apk/debug/app-debug.apk
+   ```
+3. Conectar o aparelho à mesma rede Wi-Fi local da API `hikid-api` (`F2.6`), configurar endereço HTTP local e `HIKID_API_TOKEN` na tela de Configurações, usar **"Testar conexão"** e executar ao menos um turno completo de voz verificando permissão de microfone, envio, transcrição, resposta em inglês e reprodução real do áudio.
