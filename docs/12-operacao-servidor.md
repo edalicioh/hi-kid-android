@@ -76,6 +76,36 @@ try {
 
 A partir de outro computador ou celular autorizado na mesma rede local (substituindo `<IP_DO_HOST_DOCKER>` e usando um áudio de teste sem dados pessoais):
 
+### 5.1 Verificação automatizada (`verify:f26`)
+
+No diretório `server/` de outro dispositivo com Node.js 22+ na mesma LAN, configure apenas variáveis de ambiente em memória (sem gravar segredos em disco):
+
+**PowerShell (sem áudio real — valida contrato, auth, limites e códigos de erro):**
+```powershell
+$env:HIKID_API_URL = "http://<IP_DO_HOST_DOCKER>:8080"
+$token = Read-Host 'HIKID_API_TOKEN' -AsSecureString
+$env:HIKID_API_TOKEN = [System.Net.NetworkCredential]::new('', $token).Password
+try {
+  Set-Location server
+  npm run verify:f26
+} finally {
+  Remove-Item Env:HIKID_API_TOKEN -ErrorAction SilentlyContinue
+}
+```
+
+**PowerShell / Bash (com áudio real `.m4a` ou `.wav` sem dados pessoais — valida também turno completo e limpeza):**
+```bash
+export HIKID_API_URL="http://<IP_DO_HOST_DOCKER>:8080"
+read -rsp "HIKID_API_TOKEN: " HIKID_API_TOKEN; echo
+export HIKID_API_TOKEN
+cd server && npm run verify:f26 -- --audio /caminho/para/teste_ingles.wav
+unset HIKID_API_TOKEN
+```
+
+*(O script `verify:f26` nunca imprime `HIKID_API_TOKEN`, `transcript` nem `replyText`; registra apenas status HTTP, códigos de erro, tamanhos em bytes, booleanos de validação e `timingsMs`.)*
+
+### 5.2 Verificação manual equivalente (`curl`)
+
 ```bash
 # 1. Validar autenticacao
 curl -fsS -H "Authorization: Bearer $HIKID_API_TOKEN" \
@@ -88,13 +118,25 @@ curl -fsS -X POST http://<IP_DO_HOST_DOCKER>:8080/api/v1/turns \
   -F "durationMs=3000"
 
 # 3. Limpar sessao em memoria (usar sessionId retornado acima)
-curl -i -X DELETE http://<IP_DO_HOST_DOCKER>:8080/api/v1/sessions/<SESSION_ID>
+curl -i -X DELETE \
+  -H "Authorization: Bearer $HIKID_API_TOKEN" \
+  http://<IP_DO_HOST_DOCKER>:8080/api/v1/sessions/<SESSION_ID>
 ```
 
 Confirme também:
 - Resposta `200` com `transcript`, `replyText` em inglês sem emojis, `audio.data` em Base64 (`audio/wav`) e `attribution.tts`.
 - Cenário de erro: enviar requisição sem token retorna `401`; enviar arquivo de texto como áudio retorna `400 INVALID_AUDIO`.
 - Logs (`docker compose logs hikid-api --tail 50`) não exibem tokens, chaves, transcrições nem respostas.
+
+### 5.3 Checklist de conectividade LAN e Firewall do Windows (porta `8080`)
+
+- [ ] Confirmar que o perfil da rede Wi-Fi/Ethernet no host Windows está configurado como **Rede Privada** (nunca Público).
+- [ ] Liberar entrada TCP `8080` no Firewall do Windows Defender **apenas no perfil Privado** (PowerShell como Administrador):
+  ```powershell
+  New-NetFirewallRule -DisplayName "HiKid API LAN (TCP 8080)" -Direction Inbound -LocalPort 8080 -Protocol TCP -Action Allow -Profile Private
+  ```
+- [ ] Garantir que **não** há regra de entrada liberada no perfil **Público** nem encaminhamento de porta (port forwarding/NAT) no roteador para a internet.
+- [ ] Confirmar acesso básico a partir do segundo dispositivo na rede local (`GET http://<IP_DO_HOST_DOCKER>:8080/health` retorna `200`) antes de executar `npm run verify:f26`.
 
 ---
 

@@ -165,4 +165,148 @@ describe('M52Client, OllamaClient e SessionStore', () => {
     expect(store.getMessages('s2', 2000)).toEqual([]);
     expect(store.size(2000)).toBe(0);
   });
+
+  it('M52Client trata JSON malformado no POST, no polling e no campo result como ApiError 502', async () => {
+    const client = new M52Client({
+      baseUrl: 'http://127.0.0.1:18000',
+      apiKey: 'secret-m52-key-never-leak',
+      sttModel: 'tiny-q5_1',
+      ttsModel: 'pocket-tts',
+      ttsVoice: 'alba',
+      pollIntervalMs: 1
+    });
+
+    // 1. JSON malformado no POST /api/v1/stt/transcribe
+    globalThis.fetch = vi.fn(async () => new Response('{invalid-json', { status: 202 })) as typeof fetch;
+    await expect(
+      client.transcribe({
+        audioBuffer: Buffer.from('RIFF1234WAVE'),
+        filename: 'test.wav',
+        mimetype: 'audio/wav',
+        signal: AbortSignal.timeout(2000)
+      })
+    ).rejects.toMatchObject({ statusCode: 502, code: 'STT_UNAVAILABLE' });
+
+    // 2. JSON malformado no POST /api/v1/tts/generate
+    globalThis.fetch = vi.fn(async () => new Response('{invalid-json', { status: 202 })) as typeof fetch;
+    await expect(
+      client.synthesize({ text: 'Hello!', signal: AbortSignal.timeout(2000) })
+    ).rejects.toMatchObject({ statusCode: 502, code: 'TTS_UNAVAILABLE' });
+
+    // 3. JSON malformado no GET /api/v1/jobs/:id
+    globalThis.fetch = vi.fn(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/stt/transcribe')) {
+        return new Response(JSON.stringify({ id: 'job-bad-poll', status: 'pending' }), { status: 202 });
+      }
+      return new Response('<html>not json</html>', { status: 200 });
+    }) as typeof fetch;
+    await expect(
+      client.transcribe({
+        audioBuffer: Buffer.from('RIFF1234WAVE'),
+        filename: 'test.wav',
+        mimetype: 'audio/wav',
+        signal: AbortSignal.timeout(2000)
+      })
+    ).rejects.toMatchObject({ statusCode: 502, code: 'STT_UNAVAILABLE' });
+
+    // 4. Campo result stringificado com JSON malformado
+    globalThis.fetch = vi.fn(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/stt/transcribe')) {
+        return new Response(JSON.stringify({ id: 'job-bad-result', status: 'pending' }), { status: 202 });
+      }
+      return new Response(
+        JSON.stringify({ id: 'job-bad-result', status: 'completed', result: '{broken' }),
+        { status: 200 }
+      );
+    }) as typeof fetch;
+    await expect(
+      client.transcribe({
+        audioBuffer: Buffer.from('RIFF1234WAVE'),
+        filename: 'test.wav',
+        mimetype: 'audio/wav',
+        signal: AbortSignal.timeout(2000)
+      })
+    ).rejects.toMatchObject({ statusCode: 502, code: 'STT_UNAVAILABLE' });
+  });
+
+  it('M52Client falha imediatamente em pollJob quando status e cancelled ou canceled', async () => {
+    const client = new M52Client({
+      baseUrl: 'http://127.0.0.1:18000',
+      apiKey: 'secret-m52-key-never-leak',
+      sttModel: 'tiny-q5_1',
+      ttsModel: 'pocket-tts',
+      ttsVoice: 'alba',
+      pollIntervalMs: 1
+    });
+
+    const sttFetch = vi.fn(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/stt/transcribe')) {
+        return new Response(JSON.stringify({ id: 'job-cancelled', status: 'pending' }), { status: 202 });
+      }
+      return new Response(JSON.stringify({ id: 'job-cancelled', status: 'cancelled' }), { status: 200 });
+    });
+    globalThis.fetch = sttFetch as unknown as typeof fetch;
+    await expect(
+      client.transcribe({
+        audioBuffer: Buffer.from('RIFF1234WAVE'),
+        filename: 'test.wav',
+        mimetype: 'audio/wav',
+        signal: AbortSignal.timeout(2000)
+      })
+    ).rejects.toMatchObject({ statusCode: 502, code: 'STT_UNAVAILABLE' });
+    expect(sttFetch).toHaveBeenCalledTimes(2);
+
+    const ttsFetch = vi.fn(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/tts/generate')) {
+        return new Response(JSON.stringify({ id: 'job-canceled', status: 'pending' }), { status: 202 });
+      }
+      return new Response(JSON.stringify({ id: 'job-canceled', status: 'canceled' }), { status: 200 });
+    });
+    globalThis.fetch = ttsFetch as unknown as typeof fetch;
+    await expect(
+      client.synthesize({ text: 'Hi!', signal: AbortSignal.timeout(2000) })
+    ).rejects.toMatchObject({ statusCode: 502, code: 'TTS_UNAVAILABLE' });
+    expect(ttsFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('OllamaClient trata JSON malformado como 502 LLM_UNAVAILABLE e aborto na leitura como 504 UPSTREAM_TIMEOUT', async () => {
+    const client = new OllamaClient({
+      baseUrl: 'http://127.0.0.1:11434',
+      model: 'qwen2.5:1.5b',
+      keepAlive: '10m'
+    });
+
+    globalThis.fetch = vi.fn(async () => new Response('{not-json', { status: 200 })) as typeof fetch;
+    await expect(
+      client.generateReply({ history: [], userText: 'Hi', signal: AbortSignal.timeout(2000) })
+    ).rejects.toMatchObject({ statusCode: 502, code: 'LLM_UNAVAILABLE' });
+
+    globalThis.fetch = vi.fn(async () => {
+      const abortErr = new Error('The operation was aborted.');
+      abortErr.name = 'AbortError';
+      return {
+        ok: true,
+        json: async () => {
+          throw abortErr;
+        }
+      } as unknown as Response;
+    }) as typeof fetch;
+    await expect(
+      client.generateReply({ history: [], userText: 'Hi', signal: AbortSignal.timeout(2000) })
+    ).rejects.toMatchObject({ statusCode: 504, code: 'UPSTREAM_TIMEOUT' });
+
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => {
+        throw new Error('Unexpected stream failure');
+      }
+    }) as unknown as Response) as typeof fetch;
+    await expect(
+      client.generateReply({ history: [], userText: 'Hi', signal: AbortSignal.timeout(2000) })
+    ).rejects.toMatchObject({ statusCode: 502, code: 'LLM_UNAVAILABLE' });
+  });
 });

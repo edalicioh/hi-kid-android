@@ -1,3 +1,6 @@
+export const DEFAULT_CORS_ORIGINS =
+  'http://localhost,capacitor://localhost,https://localhost,http://localhost:5173,http://127.0.0.1:5173';
+
 export interface AppConfig {
   port: number;
   host: string;
@@ -59,8 +62,7 @@ function parseRequiredSecret(raw: string | undefined, minLength: number, name: s
 
 /** Carrega e valida a configuracao da API a partir das variaveis de ambiente. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
-  const corsRaw =
-    env.HIKID_CORS_ORIGINS ?? 'http://localhost,capacitor://localhost,http://localhost:5173';
+  const corsRaw = env.HIKID_CORS_ORIGINS ?? DEFAULT_CORS_ORIGINS;
   const corsOrigins = corsRaw
     .split(',')
     .map((origin) => origin.trim())

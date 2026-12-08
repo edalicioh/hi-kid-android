@@ -8,7 +8,8 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "start": "node dist/index.js"
+    "start": "node dist/index.js",
+    "verify:f26": "node scripts/verify-f26.mjs"
   },
   "dependencies": {
     "@fastify/cors": "^11.0.0",

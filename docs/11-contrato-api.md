@@ -9,8 +9,8 @@
 ## 1. Transporte, segurança e privacidade (`RNF-02`, `RNF-03`, `RNF-09`)
 
 - **Transporte (`D-13`):** HTTP em rede local isolada exclusivamente para desenvolvimento e testes técnicos/adultos sem dados pessoais. Uso real com crianças permanece bloqueado até habilitar TLS/HTTPS e remover a retenção de ~24 h no `M52 AI Home Server`.
-- **Autenticação:** todas as rotas sob `/api/v1/*` exigem cabeçalho `Authorization: Bearer <HIKID_API_TOKEN>`, validado em tempo constante (SHA-256 + `timingSafeEqual`).
-- **CORS:** restrito às origens configuradas em `HIKID_CORS_ORIGINS` (padrão adequado para Capacitor/localhost durante testes controlados, configurável via ambiente).
+- **Autenticação:** todas as rotas sob `/api/v1/*` (exceto requisições de pré-voo CORS `OPTIONS`) exigem cabeçalho `Authorization: Bearer <HIKID_API_TOKEN>`, validado em tempo constante (SHA-256 + `timingSafeEqual`).
+- **CORS:** restrito às origens configuradas em `HIKID_CORS_ORIGINS` (padrão `http://localhost,capacitor://localhost,https://localhost,http://localhost:5173,http://127.0.0.1:5173`, adequado para Capacitor/localhost durante testes controlados, configurável via ambiente); origens não listadas são recusadas sem `Access-Control-Allow-Origin`.
 - **Privacidade em memória e logs (`RNF-02`, `RNF-09`):**
   - Nenhum arquivo de áudio recebido ou gerado é gravado em disco pela API do HiKid (processamento apenas em `Buffer`, zerado com `.fill(0)` no bloco `finally`).
   - Sessões residem apenas em memória RAM com TTL (`30 min`), máximo de `6` turnos (`12` mensagens) por sessão e limite máximo de `20` sessões (eviction LRU).
